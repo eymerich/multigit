@@ -192,6 +192,7 @@ class MgRepoTree(QTreeWidget):
         self.mgActions.actionGitPushTag.triggered.connect(self.slotGitPushTag)
         self.mgActions.actionGitPull.triggered.connect(self.slotGitPull)
         self.mgActions.actionGitFetch.triggered.connect(self.slotGitFetch)
+        self.mgActions.actionGitFetchUpdateRef.triggered.connect(self.slotGitFetchUpdateRef)
         self.mgActions.actionGitTag.triggered.connect(self.slotGitTag)
         self.mgActions.actionGitCreateBranch.triggered.connect(self.slotGitCreateBranch)
         self.mgActions.actionGitSwitchBranch.triggered.connect(self.slotGitSwitchBranch)
@@ -652,6 +653,39 @@ class MgRepoTree(QTreeWidget):
         dbg('slotGitFetch()')
         # checking for empty selected repos is done inside runGitCommand()
         self.runGitCommand('Fetching repositories', ['fetch', '--verbose', '--prune'])
+
+
+    def slotGitFetchUpdateRef(self) -> None:
+        '''Update the base branch of each selected repo from the remote, without checking it out'''
+        dbg('slotGitFetchUpdateRef()')
+        if not self.confirmIfNoSelectedItems():
+            return
+
+        repoAndListOfGitCmd: List[Tuple[str, MgRepoInfo, List[List[str]]]] = []
+        reposWithoutBaseBranch: List[str] = []
+        for repoInfo in self.selectedRepos():
+            baseBranch = repoInfo.get_base_branch_for_fetch()
+            cmds = repoInfo.get_fetch_update_ref_commands()
+            if not baseBranch or not cmds:
+                reposWithoutBaseBranch.append(repoInfo.name)
+                continue
+            repoAndListOfGitCmd.append((mg_const.MSG_FETCH_UPDATE_REF_ACTION % (baseBranch, baseBranch),
+                                        repoInfo,
+                                        cmds))
+
+        if not repoAndListOfGitCmd:
+            # no repository has a base branch to update: explain why instead of opening an empty window
+            QMessageBox.warning(self, 'No base branch to update',
+                                mg_const.MSG_FETCH_UPDATE_REF_NO_BRANCH % '\n'.join(reposWithoutBaseBranch))
+            return
+
+        if reposWithoutBaseBranch:
+            QMessageBox.information(self, 'Some repositories skipped',
+                                    mg_const.MSG_FETCH_UPDATE_REF_NO_BRANCH % '\n'.join(reposWithoutBaseBranch))
+
+        # show window for executing git
+        self.getGitExecWindow().execEachRepoWithHisSeqOfGitCommand(mg_const.MSG_FETCH_UPDATE_REF_DESC,
+                                                                   repoAndListOfGitCmd)
 
 
     def slotGitTag(self) -> None:

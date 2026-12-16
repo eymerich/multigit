@@ -22,6 +22,7 @@ from PySide6.QtCore import QMetaObject, QObject
 from PySide6.QtGui import QAction, QIcon, QPixmap, QTransform
 from PySide6.QtWidgets import QMenu, QWidget
 
+from src import mg_const
 from src.mg_const import SHORT_SHA1_NB_DIGITS
 from src.mg_repo_info import MgRepoInfo 
 from src.mg_tools import ExecTool, ExecTortoiseGit
@@ -180,6 +181,11 @@ class MgActions(QObject):
         self.actionGitFetch.setShortcut("Ctrl+F")
         self.actionGitFetch.setIcon(getFetchIcon())
         self.actionGitFetch.setToolTip('Run <code>git fetch</code> on repositories')
+
+        self.actionGitFetchUpdateRef = QAction(self)
+        self.actionGitFetchUpdateRef.setText("Fetch and update base branch")
+        self.actionGitFetchUpdateRef.setIcon(getFetchIcon())
+        self.actionGitFetchUpdateRef.setToolTip(mg_const.MSG_TOOLTIP_FETCH_UPDATE_REF)
 
         self.actionGitTag = QAction(self)
         self.actionGitTag.setText("Tag")
@@ -349,6 +355,8 @@ class MgActions(QObject):
             menuGit.setIcon(QIcon(":/img/git_red.png"))
         # choosing the diff reference branch only makes sense on a selection of repositories
         self.actionGitDiffReferenceBranch.setVisible(inRmbMenu)
+        # updating the base branch acts on the base branch of each selected repository
+        self.actionGitFetchUpdateRef.setVisible(inRmbMenu)
         menuGit.addAction( self.actionGitProperties)
         menuGit.addAction( self.actionGitCommit )
         menuGit.addAction( self.actionGitRevert )
@@ -356,6 +364,7 @@ class MgActions(QObject):
         menuGit.addAction( self.actionGitPushTag )
         menuGit.addAction( self.actionGitPull )
         menuGit.addAction( self.actionGitFetch )
+        menuGit.addAction( self.actionGitFetchUpdateRef )
         menuGit.addAction( self.actionGitTag )
         menuGit.addAction( self.actionGitCreateBranch )
         menuGit.addAction( self.actionGitSwitchBranch)

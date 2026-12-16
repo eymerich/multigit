@@ -1336,6 +1336,76 @@ class MgRepoInfo(QObject):
         return best_candidate
 
 
+    def get_base_branch_for_fetch(self) -> Optional[str]:
+        '''Return the local base branch of the repository, or None if it can not be determined.
+
+        The base branch is the reference branch used by the Diff column: the branch chosen by the user
+        if any, otherwise the auto-detected one. Remote-tracking names ('origin/dev') are reduced to
+        their local counterpart ('dev'), because the base branch is a branch of the local repository.
+        Empty string and pseudo names (MSG_EMPTY_REPO) are treated as 'no base branch'.
+        '''
+        try:
+            self.ensure_diff_ref_resolved(lambda _repo_name: None)
+        except Exception:
+            dbg('get_base_branch_for_fetch() - could not resolve the reference branch of %s:\n%s'
+                % (self.name, traceback.format_exc()))
+            return None
+        return self._base_branch_from_ref(self.diff_ref_used)
+
+
+    def _base_branch_from_ref(self, ref: str) -> Optional[str]:
+        '''Convert a reference branch name into the local branch name to update, or None if unusable.'''
+        ref = (ref or '').strip()
+        if not ref or ref in (MSG_EMPTY_REPO, MSG_DIFF_NO_BRANCH, MSG_DIFF_NO_REF):
+            return None
+        # a remote-tracking reference names a branch that also exists locally under the same name
+        ref = self._clean_diff_ref_name(ref)
+        # 'HEAD' and commit hashes are not branches: there is nothing to update locally
+        if not self._is_valid_diff_ref_name(ref):
+            return None
+        if not self._branch_exists_locally(ref):
+            return None
+        return ref
+
+
+    def _branch_exists_locally(self, branch: str) -> bool:
+        '''Return True when the local branch exists, without relying on the lazily filled branch lists'''
+        existing_branches = self._existing_branches_quick()
+        if branch in existing_branches:
+            return True
+        # the quick listing also returns remote branches as bare names, so a name match is not enough:
+        # make sure the branch really exists under refs/heads/
+        return bool(self.git_exec_blocking_here('rev-parse', '--verify', '--quiet', 'refs/heads/%s' % branch,
+                                                allow_errors=True).strip())
+
+
+    def get_fetch_update_ref_commands(self) -> Optional[List[List[str]]]:
+        '''Return the git command sequence updating the base branch from the remote, or None if not possible.
+
+        The base branch (see get_base_branch_for_fetch()) is refreshed from origin with:
+            git fetch origin <branch>:<branch>
+        which updates the local branch without checking it out. git refuses this operation when the
+        branch is the one currently checked out ("refusing to fetch into branch ... checked out"),
+        which is the most common case: the base branch is often the branch we are working on. In that
+        situation the equivalent and safe operation is a fast-forward update of the fetched branch.
+        '''
+        base_branch = self.get_base_branch_for_fetch()
+        if not base_branch:
+            return None
+
+        if base_branch == self.branch:
+            # git refuses to fetch into the current branch, and updating it in place would move HEAD
+            # under the user's feet: only a fast-forward is allowed, never a merge or a rebase
+            return [
+                ['fetch', 'origin', base_branch],
+                ['merge', '--ff-only', 'origin/%s' % base_branch],
+            ]
+
+        # explicit refs/heads/ destination: without it git would also create a remote-tracking ref
+        # for the source, and the qualified form is unambiguous about what is written
+        return [['fetch', 'origin', '%s:refs/heads/%s' % (base_branch, base_branch)]]
+
+
     def _existing_branches_quick(self) -> List[str]:
         '''Return the names of the existing branches, either local or remote, without altering the repo fields.'''
         branches_out = self.git_exec_blocking_here('branch', '--all', allow_errors=True)

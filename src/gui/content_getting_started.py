@@ -108,6 +108,7 @@ and switch them to another branch in one click.</p>
 <li>Push tags</li>
 <li>Pull</li>
 <li>Fetch</li>
+<li>Fetch and update base branch</li>
 <li>Tag</li>
 <li>Create a branch</li>
 <li>Switch to a branch</li>

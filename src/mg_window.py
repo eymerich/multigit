@@ -203,6 +203,7 @@ class MgMainWindow(QMainWindow, Ui_MainWindow):
         self.mgActions.actionGitPushTag.triggered.connect(self.dispatchToActiveTreeOfMultigitTab('slotGitPushTag'))
         self.mgActions.actionGitPull.triggered.connect(self.dispatchToActiveTreeOfMultigitTab('slotGitPull'))
         self.mgActions.actionGitFetch.triggered.connect(self.dispatchToActiveTreeOfMultigitTab('slotGitFetch'))
+        self.mgActions.actionGitFetchUpdateRef.triggered.connect(self.dispatchToActiveTreeOfMultigitTab('slotGitFetchUpdateRef'))
         self.mgActions.actionGitTag.triggered.connect(self.dispatchToActiveTreeOfMultigitTab('slotGitTag'))
         self.mgActions.actionGitCreateBranch.triggered.connect(self.dispatchToActiveTreeOfMultigitTab('slotGitCreateBranch'))
         self.mgActions.actionGitSwitchBranch.triggered.connect(self.dispatchToActiveTreeOfMultigitTab('slotGitSwitchBranch'))

@@ -127,6 +127,18 @@ MSG_DIFF_REF_NOT_FOUND = 'ref not found'
 MSG_DIFF_NO_REF = 'no reference branch'
 MSG_DIFF_NO_BRANCH = 'n/a'
 
+# fetch and update ref: bring the local base branch up to date with its remote counterpart
+MSG_TOOLTIP_FETCH_UPDATE_REF = ('Run <code>git fetch origin &lt;remote branch&gt;:&lt;local branch&gt;</code> to update the local '
+                                'branch from the remote one, without checking it out.\n'
+                                'The local branch is the current base branch (the reference branch used for the Diff '
+                                'column). When the base branch is the branch currently checked out, it is '
+                                'fast-forwarded instead, because git refuses to fetch into the current HEAD.')
+MSG_FETCH_UPDATE_REF_DESC = 'Fetching and updating branch'
+MSG_FETCH_UPDATE_REF_NO_BRANCH = ('Cannot determine the base branch of %s: no reference branch could be resolved. '
+                                  'Set it with "Set diff reference branch..." first.')
+MSG_FETCH_UPDATE_REF_SAME_BRANCH = '%s is the current branch, fast-forwarding it from origin/%s'
+MSG_FETCH_UPDATE_REF_ACTION = 'Fetch and update branch %s from origin/%s'
+
 
 
 ############################################
