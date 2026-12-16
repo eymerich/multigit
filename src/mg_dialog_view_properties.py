@@ -58,6 +58,16 @@ def runDialogGitProperties(parent: QWidget, currentRepo: MgRepoInfo) -> None:
     ui_rp.lineEditFullPath.setText(currentRepo.fullpath)
     ui_rp.lineEditRemoteBranch.setText(currentRepo.remote_branch)
     ui_rp.lineEditHead.setText(currentRepo.head)
+    # ensure the diff versus the reference branch is filled before displaying it: this call is
+    # blocking, else the fields would be read before the asynchronous git command answers
+    currentRepo.ensure_diff_info_blocking()
+    if currentRepo.diff_ref_used:
+        ui_rp.lineEditDiffRef.setText(
+            '%s (%s)' % (currentRepo.diff_ref_used,
+                         'auto-detected' if currentRepo.diff_ref_auto_detected() else 'chosen by user'))
+    else:
+        ui_rp.lineEditDiffRef.setText('(none)')
+    ui_rp.lineEditDiffBranch.setText(currentRepo.diff_summary_text())
     # use double space for more visual splitting
     ui_rp.lineEditTags.setText('  '.join( (currentRepo.tags or '').split(' ')))
     ui_rp.textEditLastCommit.setText(currentRepo.last_commit)

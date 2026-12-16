@@ -220,6 +220,12 @@ class MgActions(QObject):
         self.actionGitSubmoduleUpdate.setText("Update")
         self.actionGitSubmoduleUpdate.setToolTip('Run the `submodule update` command (updates/restores submodules to the versions defined in the submodule root')
 
+        self.actionGitDiffReferenceBranch = QAction(self)
+        self.actionGitDiffReferenceBranch.setText("Set diff reference branch...")
+        self.actionGitDiffReferenceBranch.setToolTip('Choose the branch used to compute the delta of commits '
+                                                     'displayed in the Diff column (in memory, reset when the '
+                                                     'current branch changes)')
+
         self.actionGitRunCommand = QAction(self)
         self.actionGitRunCommand.setText("Run git command")
         self.actionGitRunCommand.setShortcut("Ctrl+G")
@@ -341,6 +347,8 @@ class MgActions(QObject):
         '''Install all actions in the git menu'''
         if inRmbMenu:
             menuGit.setIcon(QIcon(":/img/git_red.png"))
+        # choosing the diff reference branch only makes sense on a selection of repositories
+        self.actionGitDiffReferenceBranch.setVisible(inRmbMenu)
         menuGit.addAction( self.actionGitProperties)
         menuGit.addAction( self.actionGitCommit )
         menuGit.addAction( self.actionGitRevert )
@@ -360,6 +368,7 @@ class MgActions(QObject):
         self.menuSubmodules.addAction(self.actionGitSubmoduleUpdate)
         self.menuSubmodules.setEnabled(False)
         menuGit.addSeparator()
+        menuGit.addAction( self.actionGitDiffReferenceBranch )
         menuGit.addAction( self.actionGitRunCommand )
 
 

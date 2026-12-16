@@ -27,8 +27,8 @@ from src.mg_utils import extractInt, ignoreCppObjectDeletedError
 from src import mg_config as mgc
 from src.mg_const import COL_REPO_NAME, COL_HEAD, COL_STATUS, COL_REMOTE_SYNCHRO, DISPLAY_IN_BOLD_MSG, \
     DISPLAY_IN_ITALIC_MSG, COL_SHA1, SHORT_SHA1_NB_DIGITS, COL_URL, MSG_LOCAL_BRANCH, MSG_LOCAL_BRANCH_TOOLTIP, \
-    MSG_TOOLTIP_STATUS, MSG_TOOLTIP_REMOTE_SYNCHRO
-from src.mg_repo_info import MgRepoInfo
+    MSG_TOOLTIP_STATUS, MSG_TOOLTIP_REMOTE_SYNCHRO, COL_DIFF, MSG_TOOLTIP_DIFF
+from src.mg_repo_info import MgRepoInfo, DiffState
 if TYPE_CHECKING:
     from src.mg_repo_tree import MgRepoTree
 
@@ -68,6 +68,7 @@ class MgRepoTreeItem(QTreeWidgetItem):
             # we are completely empty, fill with minimalistic information
             self.setText(COL_REPO_NAME, repoInfo.name)
             self.setText(COL_HEAD, '...')
+            self.setText(COL_DIFF, '...')
             self.setText(COL_STATUS, '...')
             self.setText(COL_REMOTE_SYNCHRO, '...')
 
@@ -79,6 +80,7 @@ class MgRepoTreeItem(QTreeWidgetItem):
         self.repoInfo.repo_info_available.connect(self.slotRepoInfoAvailable)
         self.repoInfo.repo_update_in_progress.connect(self.slotRepoUpdateInProgress)
         self.repoInfo.repo_deleted.connect(self.slotRepoDeleted)
+        self.repoInfo.diff_updated.connect(self.slotRepoDiffUpdated)
 
         self.filledColumns = MgRepoTreeItem.ColumnFlags(0)
         self.setToolTips()
@@ -87,6 +89,7 @@ class MgRepoTreeItem(QTreeWidgetItem):
     def setToolTips(self) -> None:
         '''Set tooltip for all columns'''
         self.setToolTip(COL_REPO_NAME, self.repoInfo.name)
+        self.setToolTip(COL_DIFF, MSG_TOOLTIP_DIFF)
         self.setToolTip(COL_STATUS, MSG_TOOLTIP_STATUS)
         self.setToolTip(COL_REMOTE_SYNCHRO, MSG_TOOLTIP_REMOTE_SYNCHRO)
 
@@ -100,6 +103,7 @@ class MgRepoTreeItem(QTreeWidgetItem):
         self.repoInfo.repo_info_available.disconnect(self.slotRepoInfoAvailable)
         self.repoInfo.repo_update_in_progress.disconnect(self.slotRepoUpdateInProgress)
         self.repoInfo.repo_deleted.disconnect(self.slotRepoDeleted)
+        self.repoInfo.diff_updated.disconnect(self.slotRepoDiffUpdated)
 
 
     @ignoreCppObjectDeletedError
@@ -174,6 +178,7 @@ class MgRepoTreeItem(QTreeWidgetItem):
 
      
         self.setText(COL_HEAD, self.repoInfo.head)
+        self.fillDiffColumn()
         self.setText(COL_STATUS, self.repoInfo.status)
         self.setText(COL_REMOTE_SYNCHRO, self.repoInfo.remote_synchro )
         
@@ -226,6 +231,47 @@ class MgRepoTreeItem(QTreeWidgetItem):
         MgRepoTreeItem.autoAdjustColumnSize(self.treeWidget())
 
         self.fillNextColumns()
+
+
+    @ignoreCppObjectDeletedError
+    def slotRepoDiffUpdated(self, repo_name: str) -> None:
+        '''Called when the delta of commits versus the reference branch has been computed'''
+        dbg('slotRepoDiffUpdated(%s)' % repo_name)
+        if repo_name != self.repoInfo.name:
+            error('Item slotRepoDiffUpdated() of repo %s is called with argument %s' % (self.repoInfo.name, repo_name))
+            return
+        self.fillDiffColumn()
+
+
+    def fillDiffColumn(self) -> None:
+        '''Fill the diff column: <reference branch>: <nb ahead> / <nb behind>'''
+        diffText = self.repoInfo.diff_summary_text()
+        self.setText(COL_DIFF, diffText)
+
+        if self.repoInfo.diff_error:
+            tooltip = ('Could not compute the delta versus the reference branch %s:\n%s'
+                       % (self.repoInfo.diff_ref_used or '?', self.repoInfo.diff_error))
+        elif self.repoInfo.diff_ahead is None or self.repoInfo.diff_behind is None:
+            tooltip = MSG_TOOLTIP_DIFF
+        else:
+            tooltip = ('Reference branch: %s%s\n'
+                       'Commits in the current branch and not in the reference branch: %d\n'
+                       'Commits in the reference branch and not in the current branch: %d'
+                       % (self.repoInfo.diff_ref_used,
+                          ' (auto-detected)' if self.repoInfo.diff_ref_auto_detected() else ' (chosen by user)',
+                          self.repoInfo.diff_ahead or 0,
+                          self.repoInfo.diff_behind or 0))
+        self.setToolTip(COL_DIFF, tooltip)
+
+        self.adjustDiffColumnFont()
+
+
+    def adjustDiffColumnFont(self) -> None:
+        '''Display in bold the diff column when the current branch has some commits not in the reference branch'''
+        f = self.font(COL_DIFF)
+        f.setBold(bool(self.repoInfo.diff_ahead) or bool(self.repoInfo.diff_error))
+        f.setItalic(self.repoInfo.diff_state == DiffState.NO_BRANCH)
+        self.setFont(COL_DIFF, f)
 
 
     def adjustColumnFontFromSynchro(self, col: int, synchro: str) -> None:
@@ -290,6 +336,11 @@ class MgRepoTreeItem(QTreeWidgetItem):
 
     def __lt__(self, other: 'QTreeWidgetItem') -> bool:
         col = self.treeWidget().sortColumn()
+        if col == COL_DIFF:
+            # the diff column is "<branch>: <nb ahead> / <nb behind>": sorting it as text would be
+            # alphabetical on the branch name, so sort on the number of commits ahead instead
+            return self.diffSortKey() < cast('MgRepoTreeItem', other).diffSortKey()
+
         if not col in [COL_STATUS, COL_REMOTE_SYNCHRO]:
             # regular sorting
             return istrcmp(self.text(col), other.text(col))
@@ -302,6 +353,18 @@ class MgRepoTreeItem(QTreeWidgetItem):
 
         # regular sort strategy will compare strings and place all number starting strings before others
         return istrcmp(self.text(col), other.text(col))
+
+
+    def diffSortKey(self) -> Tuple[int, int, str]:
+        '''Sort key for the diff column: rows with a computed delta first (most ahead first),
+        then the error/empty rows, sorted by text.'''
+        ahead = self.repoInfo.diff_ahead
+        behind = self.repoInfo.diff_behind
+        if ahead is None or behind is None:
+            # no delta available (error, not computed): put those rows after the computed ones
+            return (1, 0, self.text(COL_DIFF).lower())
+        # most commits ahead first, then fewest behind
+        return (0, -ahead, '%06d' % behind)
 
 
 

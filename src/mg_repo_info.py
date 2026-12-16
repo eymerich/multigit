@@ -16,13 +16,15 @@
 
 
 from typing import Dict, Tuple, Optional, List, Callable, Any, Sequence
-import logging, re, csv, pathlib, os
+import logging, re, csv, pathlib, os, traceback, enum
 
 from PySide6.QtCore import Signal, QObject, QCoreApplication
 from PySide6.QtWidgets import QMessageBox
 
 from src.mg_const import MSG_NO_COMMIT, MSG_REMOTE_TOPUSH_TOPULL, MSG_REMOTE_SYNCHRO_OK, MSG_REMOTE_TOPULL, \
-    MSG_REMOTE_TOPUSH, MSG_REMOTE_BRANCH_GONE, MSG_LOCAL_BRANCH, SHORT_SHA1_NB_DIGITS, MSG_EMPTY_REPO, MSG_REMOTE_NA
+    MSG_REMOTE_TOPUSH, MSG_REMOTE_BRANCH_GONE, MSG_LOCAL_BRANCH, SHORT_SHA1_NB_DIGITS, MSG_EMPTY_REPO, MSG_REMOTE_NA, \
+    MSG_DIFF_UP_TO_DATE, MSG_DIFF_AHEAD, MSG_DIFF_BEHIND, MSG_DIFF_AHEAD_BEHIND, MSG_DIFF_REF_NOT_FOUND, \
+    MSG_DIFF_NO_BRANCH, MSG_DIFF_NO_REF
 from src.mg_tools import ExecGit, scan_git_dirs
 from src.mg_utils import anonymise_git_url, normalize_path
 
@@ -227,6 +229,19 @@ class MultiRepo:
                     writer.writerow( content )
 
 
+class DiffState(enum.Enum):
+    '''State of the diff versus the reference branch.
+
+    It describes *why* the diff is not available, which is more robust than comparing the
+    display message (which is user/translation facing).
+    '''
+    OK = 0              # ahead/behind are computed
+    NO_BRANCH = 1       # detached HEAD, empty repo: there is no branch to compare
+    NO_REFERENCE = 2    # there is a branch, but no branch can be used as a reference
+    REF_NOT_FOUND = 3   # the reference branch does not exist (anymore)
+    NOT_COMPUTED = 4    # computation not done yet
+
+
 class MgRepoInfo(QObject):
     '''Class managing the access to a repository.
 
@@ -272,14 +287,27 @@ class MgRepoInfo(QObject):
     files_sha1_filled: bool           # set when files sha1 of the repo is filled
     is_deleted: bool                # set to True when emitting the signal repo_deleted
 
+    # diff information: delta of commits between the reference branch and the current branch
+    diff_ref: Optional[str]         # reference branch chosen by the user. None means: auto-detect it
+    diff_ref_used: str              # reference branch actually used to compute the diff, once computed
+    diff_ahead: Optional[int]       # nb of commits in the current branch not in the reference branch, None if not computed
+    diff_behind: Optional[int]      # nb of commits in the reference branch not in the current branch, None if not computed
+    diff_error: str                 # non empty when the diff could not be computed (ref not found, ...)
+    diff_state: 'DiffState'         # why the diff is available or not (see DiffState)
+
     tag_or_commit: Optional[str]    # internal field, used in log -1
     force_blocking_git: bool        # internal field, used in ensure_all_filled()
+    diff_ref_branch: str            # internal field, branch for which diff_ref was computed, to reset diff_ref on branch change
+    diff_ref_resolved: Optional[str] # internal field, reference branch resolved by auto-detection
+    diff_ref_upstream: str          # internal field, upstream branch of the current branch, if any
+    diff_generation: int            # internal field, incremented on each computation, to discard stale async results
 
 
     # signals to emit
     repo_update_in_progress = Signal(str)
     repo_info_available = Signal(str)
     repo_deleted = Signal(str)
+    diff_updated = Signal(str)
 
 
     def __repr__(self) -> str:
@@ -302,6 +330,14 @@ class MgRepoInfo(QObject):
         self.is_submodule = (pathlib.Path(self.fullpath) / '.git').is_file()
         self.is_submodule_parent = (pathlib.Path(self.fullpath) / '.gitmodules').is_file()
 
+        # the reference branch chosen by the user is kept in memory for the whole life of the
+        # MgRepoInfo object: it must survive the refresh() calls. None means: auto-detect it.
+        self.diff_ref = None
+        self.diff_ref_branch = ''
+        self.diff_ref_resolved = None
+        self.diff_ref_upstream = ''
+        self.diff_generation = 0
+
         self._clear_all()
 
     def _clear_all(self, clearUrl: bool = True) -> None:
@@ -319,6 +355,7 @@ class MgRepoInfo(QObject):
         self.branches_local = []
         self.branches_remote = []
         self.is_deleted = False
+        self._clear_diff()
 
 
     def abortBecauseRepoDeleted(self) -> bool:
@@ -351,6 +388,20 @@ class MgRepoInfo(QObject):
         self.all_tags_filled = False
         self.files_sha1 = []
         self.files_sha1_filled = False
+        self._clear_diff()
+
+
+    def _clear_diff(self) -> None:
+        '''Clear the diff vs reference branch information.
+
+        The reference branch chosen by the user is kept: it is only cleared by set_diff_ref().
+        '''
+        dbg('clear_diff() - %s' % self.name)
+        self.diff_ref_used = ''
+        self.diff_ahead = None
+        self.diff_behind = None
+        self.diff_error = ''
+        self.diff_state = DiffState.NOT_COMPUTED
 
 
     def deepRefresh(self) -> 'MgRepoInfo':
@@ -695,6 +746,9 @@ class MgRepoInfo(QObject):
         - commit_date
         - commit_sha1
         - tags
+
+        The diff versus the reference branch is computed at the end, once the repo information
+        is available (see fill_diff_info()).
         '''
         dbg('fill_repo_info() - %s' % self.name)
         self._clear_basic_info()
@@ -792,6 +846,7 @@ class MgRepoInfo(QObject):
             self.last_commit = MSG_NO_COMMIT
             self.remote_synchro = ''
             self.repo_info_is_available()
+            self.safe_fill_diff_info()
             return
 
         # HEAD is not detached, we are on a branch, we can fetch its name from status
@@ -839,6 +894,7 @@ class MgRepoInfo(QObject):
             self.remote_synchro = MSG_LOCAL_BRANCH
 
         self.repo_info_is_available()
+        self.safe_fill_diff_info()
         return
 
 
@@ -869,10 +925,15 @@ class MgRepoInfo(QObject):
             self.cb_fill_repo_info_log_done(repo_name, git_exit_code, git_log_out)
             self.repo_info_is_available()
 
-        if '* (HEAD detached at' in branch_out:
+        # note: the parenthesized content of the line is localized by git (e.g. "(HEAD scollegato su tag1)"
+        # in italian), so we must only rely on the beginning of the line which is not localized
+        if '* (HEAD detached at' in branch_out or any(l.startswith('* (HEAD') for l in branch_out_lines):
             # branch output: * (HEAD detached at XXX) => tag-name or commit, used directly by checkout
-            tag_line = [l for l in branch_out_lines if 'HEAD detached' in l]
-            self.tag_or_commit = tag_line[0][20:-1]
+            # (the text "HEAD detached at" is localized, so we only check the beginning of the line)
+            tag_line = [l for l in branch_out_lines if l.startswith('* (HEAD')]
+            # remove the '* (HEAD detached at ' prefix to keep only the tag or commit name
+            # (we can not rely on the localized content of the message here)
+            self.tag_or_commit = tag_line[0].split('(')[-1].rstrip(')').split(' ')[-1].strip()
             if is_not_sha1(self.tag_or_commit):
                 # this is a tag
                 self.tag = self.tag_or_commit
@@ -884,11 +945,15 @@ class MgRepoInfo(QObject):
                 return
 
             self.repo_info_is_available()
+            # detached head on a tag: no branch, the diff column must still be filled (with 'n/a')
+            self.safe_fill_diff_info()
             return
 
-        if '* (HEAD detached from' in branch_out or '(no branch)' in branch_out:
+        if '* (HEAD detached from' in branch_out or any(l.startswith('* (') for l in branch_out_lines):
             # branch output: * (HEAD detached from XXX) => checkout + commit has occured
             # branch output: * (no branch) => no information provided on where we are detached
+            # note: the parenthesized content is localized by git: '(nessun branch)' in italian for
+            # '(no branch)', so we only check that the line starts with '* ('
             # use git-log to fetch the commit
             self.git_exec_async_here(['log', '-1'], local_fill_repo_info_log_done, allow_errors=True)
             return
@@ -898,6 +963,7 @@ class MgRepoInfo(QObject):
         self.branch = br_line[0][2:]
         self.head = 'branch %s' % self.branch
         self.repo_info_is_available()
+        self.safe_fill_diff_info()
         return
 
 
@@ -943,6 +1009,423 @@ class MgRepoInfo(QObject):
         else:
             # we are just parsing the output of log -1, nothing special to do here
             pass
+
+        # 'git log -1' is the last step of the detached head / tag / commit cases: the diff can not
+        # be computed on a branch here, but the column must be filled (with the 'n/a' message)
+        self.safe_fill_diff_info()
+
+
+    ##########################################################################
+    #
+    #       Diff vs reference branch
+    #
+    ##########################################################################
+
+    # candidate reference branches used when the user did not choose one explicitly (auto mode).
+    # The candidates are tried in this order and exempt the current branch.
+    DIFF_REF_AUTO_CANDIDATES = ['main', 'master', 'develop', 'dev', 'trunk', 'stage', 'staging',
+                                'test', 'testing', 'next', 'release']
+
+
+    def set_diff_ref(self, diff_ref: Optional[str]) -> None:
+        '''Set the reference branch used for the diff column. None means auto-detection.
+
+        The value is kept in memory only: calling refresh() on the repo recomputes the diff with it.
+        '''
+        dbg(f'set_diff_ref({diff_ref}) - {self.name}')
+        self.diff_ref = diff_ref or None
+        self.diff_ref_resolved = None
+        self.diff_ref_upstream = ''
+        self.diff_ref_branch = self.branch
+        self._clear_diff()
+
+
+    def diff_ref_auto_detected(self) -> bool:
+        '''Return True when the reference branch is auto-detected (not chosen by the user)'''
+        return self.diff_ref is None
+
+
+    def diff_summary_text(self) -> str:
+        '''Return the text displayed in the diff column'''
+        if self.diff_error:
+            # keep the reference branch name visible: it tells which branch failed to resolve
+            if self.diff_ref_used:
+                return '%s: %s' % (self.diff_ref_used, self.diff_error)
+            return self.diff_error
+        if self.diff_ahead is None or self.diff_behind is None:
+            return ''
+        if self.diff_ahead == 0 and self.diff_behind == 0:
+            text = MSG_DIFF_UP_TO_DATE
+        elif self.diff_behind == 0:
+            text = MSG_DIFF_AHEAD % self.diff_ahead
+        elif self.diff_ahead == 0:
+            text = MSG_DIFF_BEHIND % self.diff_behind
+        else:
+            text = MSG_DIFF_AHEAD_BEHIND % (self.diff_ahead, self.diff_behind)
+        if self.diff_ref_used:
+            return '%s: %s' % (self.diff_ref_used, text)
+        return text
+
+
+    def safe_fill_diff_info(self) -> None:
+        '''Compute the diff versus the reference branch, without letting an error break the repo information.
+
+        The diff is only an informative column: a failure here must never prevent the rest of the
+        repository information from being displayed.
+        '''
+        try:
+            self.fill_diff_info()
+        except Exception:
+            dbg('Could not compute the diff versus the reference branch for %s:\n%s'
+                % (self.name, traceback.format_exc()))
+            self.diff_ahead = None
+            self.diff_behind = None
+            self.diff_state = DiffState.REF_NOT_FOUND
+            self.diff_error = MSG_DIFF_REF_NOT_FOUND
+            self.diff_updated.emit(self.name)
+
+
+    def fill_diff_info(self, cb_diff_done: Optional[Callable[[str], Any]] = None) -> None:
+        '''Compute the delta of commits between the reference branch and the current branch.
+
+        The reference branch is resolved here (via ensure_diff_ref_resolved), so that the
+        auto-detection is performed once per refresh, when the information about head and remote
+        branch is available. This is the only entry point of the computation: the properties dialog
+        goes through ensure_diff_info_blocking(), which wraps this call in blocking mode.
+
+        The callback, if any, is called with the repo name once the diff is computed.
+        '''
+        dbg('fill_diff_info() - %s' % self.name)
+        self._clear_diff()
+
+        def local_cb_diff_done() -> None:
+            self.diff_updated.emit(self.name)
+            if cb_diff_done:
+                cb_diff_done(self.name)
+
+        # if the branch has changed since the last computation, come back to auto-detection:
+        # both an explicitly chosen reference and the auto-detected one are tied to the previous branch.
+        # Note: an empty previous branch means 'not computed yet' (first refresh), not a branch change:
+        # the choice made by the user before the first refresh must not be discarded.
+        if self.diff_ref_branch and self.diff_ref_branch != self.branch:
+            dbg('fill_diff_info() - branch changed from %s to %s, resetting the diff reference branch'
+                % (self.diff_ref_branch, self.branch))
+            self.diff_ref = None
+            self.diff_ref_resolved = None
+        self.diff_ref_upstream = ''
+        self.diff_ref_branch = self.branch
+
+        if not self.branch or self.branch == MSG_EMPTY_REPO:
+            # no branch, no diff possible
+            self.diff_state = DiffState.NO_BRANCH
+            self.diff_error = MSG_DIFF_NO_BRANCH
+            local_cb_diff_done()
+            return
+
+        self.ensure_diff_ref_resolved(lambda _repo_name: self._fill_diff_counts(local_cb_diff_done))
+
+
+    def ensure_diff_info_blocking(self) -> None:
+        '''Compute the diff synchronously, for the callers that display it immediately (properties dialog).
+
+        Without this, fill_diff_info() schedules an asynchronous git command and the caller reads
+        an empty result.
+        '''
+        old_force_blocking_git = self.force_blocking_git
+        try:
+            # note: this makes the rev-list call blocking (see git_exec_async_here)
+            self.force_blocking_git = True
+            self.fill_diff_info()
+        finally:
+            self.force_blocking_git = old_force_blocking_git
+
+
+    def ensure_diff_ref_resolved(self, cb_resolved: Callable[[str], Any]) -> None:
+        '''Ensure that diff_ref_resolved is filled, then call cb_resolved().'''
+        if self.diff_ref:
+            # the user has chosen the reference branch, nothing to resolve
+            self.diff_ref_used = self.diff_ref
+            cb_resolved(self.name)
+            return
+
+        if self.diff_ref_resolved is not None:
+            self.diff_ref_used = self.diff_ref_resolved
+            cb_resolved(self.name)
+            return
+
+        # auto-detection step 1: the upstream branch of the current branch
+        # (errors are allowed: a branch without upstream is a normal situation)
+        upstr = self.git_exec_blocking_here('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}',
+                                           allow_errors=True).strip()
+        if self._is_valid_diff_ref_name(upstr):
+            # keep the upstream for later: it is only a good reference when the branch is not just
+            # tracking itself on origin (see below), so the local branch detection must run first
+            self.diff_ref_upstream = upstr
+
+        # auto-detection step 2: a local branch (the branch we forked from)
+        self.diff_ref_resolved = self._guess_diff_ref_from_branches()
+
+        if not self.diff_ref_resolved and self.diff_ref_upstream:
+            # nothing better locally: the upstream branch is the reference, even when it is the same
+            # branch on origin (this is the normal case for a plain clone)
+            self.diff_ref_resolved = self.diff_ref_upstream
+
+        if self.diff_ref_resolved:
+            self.diff_ref_used = self.diff_ref_resolved
+        cb_resolved(self.name)
+
+
+    def _guess_diff_ref_from_branches(self) -> Optional[str]:
+        '''Return the reference branch to use in auto mode.
+
+        The detection is done in this order:
+        1. the branch from which the current branch was created (reflog of the current branch)
+        2. the branch pointed by origin HEAD (the default branch of the remote)
+        3. the well-known branch names (main, master, develop, dev, ...)
+        4. the remote branch sharing the longest path prefix with the current branch
+        5. the branch sharing the most commits with the current branch
+
+        Auto-detection never returns the current branch as its own reference (the user can still
+        pin it explicitly with the right click menu, in which case the diff is trivially up-to-date).
+
+        Note: we deliberately do not use self.ensure_branches_filled(), because filling the
+        list of branches is a more heavy operation which shall stay under the control of the UI.
+        '''
+        current_branch = self.branch if self.branch != MSG_EMPTY_REPO else ''
+
+        # the list of branches known by the repo may only contain the current branch (the branch
+        # list is filled lazily by the UI), so we get the real list from git in that case
+        known_branches = list(self.branches_local) + list(self.branches_remote)
+        existing_branches = self._existing_branches_quick() if len(known_branches) <= 1 else known_branches
+        if current_branch and current_branch not in existing_branches:
+            # we need the current branch in the list to be able to detect a single branch repository
+            existing_branches = existing_branches + [current_branch]
+
+        # step 1: the branch this branch was created from. This is the most reliable information:
+        # it is the true parent of the current branch, even when a 'main' branch also exists.
+        candidate = self._guess_diff_ref_from_reflog(current_branch, existing_branches)
+        if candidate:
+            return candidate
+
+        if existing_branches == [current_branch]:
+            # single branch repository: there is no other branch to compare with
+            return None
+
+        # step 2: the default branch of the remote
+        # (we can not use `rev-parse origin/HEAD`: it does not give the pointed branch when
+        # origin/HEAD is not a symbolic ref, and some remotes never provide it)
+        origin_head_ref = self.git_exec_blocking_here('symbolic-ref', '--short', 'refs/remotes/origin/HEAD',
+                                                     allow_errors=True).strip()
+        if self._is_valid_diff_ref_name(origin_head_ref):
+            origin_candidate = self._clean_diff_ref_name(origin_head_ref)
+            # the remote default branch may be the current branch itself: it is then useless as a reference
+            if origin_candidate != current_branch:
+                return origin_candidate
+
+        # step 3: the well-known branch names.
+        # Note: 'main' and 'master' come first in the candidates list, but a branch created from HEAD
+        # may have been forked from another mainline branch (dev, develop, ...). In that case, the
+        # mainline branches are preferred over main/master, which are then only used as a fallback.
+        mainline_candidates = [c for c in MgRepoInfo.DIFF_REF_AUTO_CANDIDATES if c not in ('main', 'master')]
+        for name_candidate in mainline_candidates:
+            if name_candidate in existing_branches and name_candidate != current_branch:
+                return self._clean_diff_ref_name(name_candidate)
+        for name_candidate in ('main', 'master'):
+            if name_candidate in existing_branches and name_candidate != current_branch:
+                return self._clean_diff_ref_name(name_candidate)
+
+        # step 4: the remote branch sharing the longest path prefix with the current branch
+        guessed = self._guess_diff_ref_from_prefix(current_branch, existing_branches)
+        if guessed:
+            return guessed
+
+        # step 5: the branch which is the most contained in the current branch (typically the branch
+        # the current branch was forked from), then the oldest one as a last resort
+        return self._guess_diff_ref_from_containment(current_branch, existing_branches)
+
+
+    def _guess_diff_ref_from_containment(self, current_branch: str, existing_branches: List[str]) -> Optional[str]:
+        '''Return the branch sharing the most commits with the current branch.
+
+        For 'main' and 'base2' based on the same commit, 'base2' is chosen as the reference
+        because it has no commit that 'main' does not have (the current branch is ahead only).
+        '''
+        best_candidate = None
+        best_score: Optional[Tuple[int, int]] = None
+        for branch in existing_branches:
+            branch = self._clean_diff_ref_name(branch)
+            if branch == current_branch:
+                continue
+            counts = self.git_exec_blocking_here('rev-list', '--count', '--left-right',
+                                                 '%s...HEAD' % branch, '--', allow_errors=True).split()
+            if len(counts) != 2:
+                continue
+            try:
+                # counts[0] = commits in the reference branch and not in HEAD
+                # counts[1] = commits in HEAD and not in the reference branch
+                nb_behind, nb_ahead = int(counts[0]), int(counts[1])
+            except ValueError:
+                continue
+            if nb_behind > 0:
+                # the candidate has commits that the current branch does not have: it is not an
+                # ancestor of the current branch, so it can not be the branch we are based on
+                # (typical case: a sibling branch, created from the same commit as the current one)
+                continue
+            score = (nb_behind, nb_ahead)
+            if best_score is None or score < best_score:
+                best_score = score
+                best_candidate = branch
+        return best_candidate
+
+
+    def _guess_diff_ref_from_reflog(self, current_branch: str, existing_branches: List[str]) -> Optional[str]:
+        '''Return the local branch this branch was created from, according to the branch reflog.'''
+        # note: the reflog messages are localized by git, but the "branch: Created from" prefix is not
+        candidate: Optional[str]
+        reflog_out = self.git_exec_blocking_here('reflog', 'show', '--format=%gs', 'refs/heads/%s' % current_branch,
+                                                 allow_errors=True)
+        # the reflog is listed most recent first, and the creation entry is the LAST one, but other
+        # entries may look like it: scan all the entries instead of stopping at the first one
+        for line in reflog_out.split('\n'):
+            line = line.strip()
+            if not line.startswith('branch: Created from'):
+                continue
+            created_from = line[len('branch: Created from'):].strip()
+            if not created_from or created_from == current_branch:
+                continue
+            if created_from == 'HEAD':
+                # created from the then-current branch: no name given, keep scanning older entries
+                continue
+            # git gives the name as typed by the user: it can be a local branch, a remote branch
+            # ("origin/main"), a commit sha1 or a tag. Only keep the names of known branches.
+            candidate = self._clean_diff_ref_name(created_from)
+            if candidate in existing_branches and candidate != current_branch:
+                return candidate
+            # "Created from HEAD" or unknown name: this entry gives no usable information, keep
+            # scanning the older entries
+            continue
+        return None
+
+
+    def _guess_diff_ref_from_prefix(self, current_branch: str, existing_branches: List[str]) -> Optional[str]:
+        '''Return the branch sharing the longest path prefix with the current branch.
+
+        Example: for "feature/1234-login" with branches "develop" and "feature/login",
+        "feature/login" is chosen because it shares the "feature" prefix.
+        '''
+        best_candidate = None
+        best_score = 0
+        current_parts = current_branch.split('/')[:-1]
+        if not current_parts:
+            # current branch is a top level branch, no prefix to share
+            return None
+
+        for branch in existing_branches:
+            branch = self._clean_diff_ref_name(branch)
+            if branch == current_branch:
+                continue
+            branch_parts = branch.split('/')[:-1] if '/' in branch else []
+            score = 0
+            for part_current, part_branch in zip(current_parts, branch_parts):
+                if part_current != part_branch:
+                    break
+                score += 1
+            if score > best_score:
+                best_score = score
+                best_candidate = branch
+        return best_candidate
+
+
+    def _existing_branches_quick(self) -> List[str]:
+        '''Return the names of the existing branches, either local or remote, without altering the repo fields.'''
+        branches_out = self.git_exec_blocking_here('branch', '--all', allow_errors=True)
+        branches: List[str] = []
+        for line in branches_out.split('\n'):
+            line = line.strip()
+            if not line or line.startswith('* ('):
+                continue
+            if line.startswith('* '):
+                line = line[2:]
+            if ' -> ' in line:
+                line = line.split(' -> ')[0].strip()
+            if line.startswith('remotes/'):
+                line = line[len('remotes/'):]
+                if line.endswith('/HEAD'):
+                    continue
+            branches.append(line)
+        return branches
+
+
+    @staticmethod
+    def _is_valid_diff_ref_name(ref: str) -> bool:
+        '''Return whether the output of git rev-parse is a branch name and not an error message'''
+        if not ref or ref == 'HEAD':
+            # 'HEAD' means that origin/HEAD does not exist, or that there is no upstream branch
+            return False
+        # these are the prefixes git uses for its error messages (localized content follows them)
+        if any(ref.startswith(error_prefix) for error_prefix in ('fatal:', 'error:', 'warning:')):
+            return False
+        if '\n' in ref:
+            return False
+        return True
+
+
+    def _clean_diff_ref_name(self, ref: str) -> str:
+        '''Normalize a reference branch name coming from origin/HEAD or from the remote branches list'''
+        if ref.startswith('origin/'):
+            ref = ref[len('origin/'):]
+        return ref
+
+
+    def _fill_diff_counts(self, local_cb_diff_done: Callable[[], None]) -> None:
+        '''Count the commits ahead/behind between the reference branch and HEAD'''
+        # each computation gets its own generation: git runs asynchronously, so an answer for a
+        # previous reference branch (or a previous current branch) may arrive after the current one.
+        # Such a stale answer must be dropped, or it would overwrite the correct result.
+        self.diff_generation += 1
+        generation = self.diff_generation
+        diff_ref = self.diff_ref_used
+        if not diff_ref:
+            # auto-detection did not find any reference branch (single branch repository, ...)
+            self.diff_state = DiffState.NO_REFERENCE
+            self.diff_error = MSG_DIFF_NO_REF
+            local_cb_diff_done()
+            return
+
+        def local_cb_rev_list_done(repo_name: str, git_exit_code: int, git_output: str) -> None:
+            if generation != self.diff_generation:
+                # a more recent computation has been requested: this answer is obsolete
+                dbg('fill_diff_counts() - dropping stale result for %s (generation %d, current %d)'
+                    % (self.name, generation, self.diff_generation))
+                return
+            if git_exit_code != 0:
+                if self.abortBecauseRepoDeleted():
+                    return
+                dbg('fill_diff_counts() - could not compute diff vs %s for %s: %s'
+                    % (diff_ref, self.name, git_output.strip()))
+                self.diff_ahead = None
+                self.diff_behind = None
+                self.diff_state = DiffState.REF_NOT_FOUND
+                self.diff_error = MSG_DIFF_REF_NOT_FOUND
+            else:
+                counts = git_output.split()
+                # git rev-list --count --left-right <ref>...HEAD gives: <nb in ref not in HEAD> <nb in HEAD not in ref>
+                if len(counts) == 2 and counts[0].isdigit() and counts[1].isdigit():
+                    self.diff_behind = int(counts[0])
+                    self.diff_ahead = int(counts[1])
+                    self.diff_error = ''
+                    self.diff_state = DiffState.OK
+                else:
+                    # unexpected output (git warning, ...): do not crash the whole refresh for a column
+                    dbg('fill_diff_counts() - unexpected rev-list output for %s: %r' % (self.name, git_output))
+                    self.diff_ahead = None
+                    self.diff_behind = None
+                    self.diff_state = DiffState.REF_NOT_FOUND
+                    self.diff_error = MSG_DIFF_REF_NOT_FOUND
+            local_cb_diff_done()
+
+        self.git_exec_async_here(['rev-list', '--count', '--left-right', '%s...HEAD' % diff_ref,
+                                  '--'], local_cb_rev_list_done, allow_errors=True)
 
 
     def ensure_branches_filled(self, cb_branches_filled_done: Optional[Callable[[str], None]] = None, blocking: bool = False) -> None:
@@ -1151,17 +1634,18 @@ class MgRepoInfo(QObject):
     ##############################################################################
 
 
-    def git_exec_blocking_here(self, *args: str) -> str:
+    def git_exec_blocking_here(self, *args: str, allow_errors: bool = False) -> str:
         '''Execute a git command in the context of the current repo.
         Blocks until the command is complete and returns the command output.
 
-        May raise subprocess.CalledProcessError() if git does not exit with 0
+        Set allow_errors to True when a failure of the git command is expected and normal
+        (for example rev-parse on a branch without upstream): no error dialog will be displayed.
         '''
         if not ExecGit.checkFound():
             return ''
 
         git_args = ['-C', self.fullpath] + list(args)
-        return ExecGit.exec_blocking(git_args)
+        return ExecGit.exec_blocking(git_args, allow_errors=allow_errors)
 
 
     def git_exec_async_here(self, args: Sequence[str], cb_git_done: Optional[Callable[[str, int, str], Any]],

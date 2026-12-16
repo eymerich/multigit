@@ -126,6 +126,7 @@ class MgRepoTree(QTreeWidget):
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setAllColumnsShowFocus(True)
         self.header().setSortIndicatorShown(True)
+        self.headerItem().setToolTip(mg_const.COL_DIFF, mg_const.MSG_TOOLTIP_DIFF)
         self.headerItem().setToolTip(mg_const.COL_STATUS, mg_const.MSG_TOOLTIP_STATUS)
         self.headerItem().setToolTip(mg_const.COL_REMOTE_SYNCHRO, mg_const.MSG_TOOLTIP_REMOTE_SYNCHRO)
 
@@ -199,6 +200,7 @@ class MgRepoTree(QTreeWidget):
         self.mgActions.actionGitDeleteTag.triggered.connect(self.slotGitDeleteTag)
         self.mgActions.actionGitSubmoduleInit.triggered.connect(self.slotGitSubmoduleInit)
         self.mgActions.actionGitSubmoduleUpdate.triggered.connect(self.slotGitSubmoduleUpdate)
+        self.mgActions.actionGitDiffReferenceBranch.triggered.connect(self.slotGitDiffReferenceBranch)
         self.mgActions.actionGitRunCommand.triggered.connect(self.slotGitRunCommand)
         self.rmbGitMenu.aboutToShow.connect(self.slotGitMenuAboutToShow)
 
@@ -716,6 +718,25 @@ class MgRepoTree(QTreeWidget):
         '''Run `git submodule update` on listed repos'''
         dbg('slotGitSubmoduleUpdate()')
         self.runGitCommand('Submodule update', ['submodule', 'update'])
+
+
+    def slotGitDiffReferenceBranch(self) -> None:
+        '''Choose the branch used as a reference for the Diff column of the selected repos'''
+        dbg('slotGitDiffReferenceBranch()')
+        if not self.confirmIfNoSelectedItems():
+            return
+
+        # local import to prevent circular dependencies
+        from src.mg_dialog_git_diff_ref import runDialogGitDiffReferenceBranch
+        items = self.selectedRepoItems()
+        changedRepos = runDialogGitDiffReferenceBranch(self, [item.repoInfo for item in items])
+        if changedRepos is None:
+            # dialog canceled
+            return
+
+        # recompute the diff of the items whose reference branch was modified
+        changedItems = [item for item in items if item.repoInfo in changedRepos]
+        self.doRefreshItems(changedItems)
 
 
     def slotGitRunCommand(self) -> None:

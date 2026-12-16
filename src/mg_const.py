@@ -30,12 +30,13 @@ MAX_GIT_DBG_OUT_CHAR = 5000
 
 COL_REPO_NAME = 0
 COL_HEAD = 1
-COL_STATUS = 2
-COL_REMOTE_SYNCHRO = 3
-COL_SHA1 = 4
-COL_URL = 5
-COL_NB = 6
-COL_TITLES = ['Git Repo Path', 'Head', 'Status', 'Synchro current branch', 'SHA1', 'URL']
+COL_DIFF = 2
+COL_STATUS = 3
+COL_REMOTE_SYNCHRO = 4
+COL_SHA1 = 5
+COL_URL = 6
+COL_NB = 7
+COL_TITLES = ['Git Repo Path', 'Head', 'Diff', 'Status', 'Synchro current branch', 'SHA1', 'URL']
 
 SHORT_SHA1_NB_DIGITS = 6
 
@@ -112,6 +113,19 @@ MSG_GIT_SOME_FAILED = 'Failed execution of git %s, %d errors out of %d'
 
 MSG_TOOLTIP_STATUS = 'Display whether files are modified'
 MSG_TOOLTIP_REMOTE_SYNCHRO = 'Delta vs origin'
+
+# diff messages (commit delta vs the reference branch)
+MSG_TOOLTIP_DIFF = ('Number of commits between the current branch and a reference branch.\n'
+                    'The reference branch is auto-detected: the branch the current branch was created from,\n'
+                    'then the remote default branch, then a mainline branch (main, master, develop, dev, ...).\n'
+                    'It can be changed with the right click menu "Set diff reference branch...".')
+MSG_DIFF_UP_TO_DATE = 'up-to-date'
+MSG_DIFF_AHEAD = '%d ahead'
+MSG_DIFF_BEHIND = '%d behind'
+MSG_DIFF_AHEAD_BEHIND = '%d ahead / %d behind'
+MSG_DIFF_REF_NOT_FOUND = 'ref not found'
+MSG_DIFF_NO_REF = 'no reference branch'
+MSG_DIFF_NO_BRANCH = 'n/a'
 
 
 

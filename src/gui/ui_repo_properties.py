@@ -89,51 +89,75 @@ class Ui_RepoProperties(object):
 
         self.gridLayout.addWidget(self.lineEditHead, 3, 1, 1, 1)
 
+        self.label_11 = QLabel(RepoProperties)
+        self.label_11.setObjectName(u"label_11")
+        self.label_11.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
+
+        self.gridLayout.addWidget(self.label_11, 4, 0, 1, 1)
+
+        self.lineEditDiffRef = QLineEdit(RepoProperties)
+        self.lineEditDiffRef.setObjectName(u"lineEditDiffRef")
+        self.lineEditDiffRef.setReadOnly(True)
+
+        self.gridLayout.addWidget(self.lineEditDiffRef, 4, 1, 1, 1)
+
+        self.label_12 = QLabel(RepoProperties)
+        self.label_12.setObjectName(u"label_12")
+        self.label_12.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
+
+        self.gridLayout.addWidget(self.label_12, 5, 0, 1, 1)
+
+        self.lineEditDiffBranch = QLineEdit(RepoProperties)
+        self.lineEditDiffBranch.setObjectName(u"lineEditDiffBranch")
+        self.lineEditDiffBranch.setReadOnly(True)
+
+        self.gridLayout.addWidget(self.lineEditDiffBranch, 5, 1, 1, 1)
+
         self.label_7 = QLabel(RepoProperties)
         self.label_7.setObjectName(u"label_7")
         self.label_7.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
 
-        self.gridLayout.addWidget(self.label_7, 4, 0, 1, 1)
+        self.gridLayout.addWidget(self.label_7, 6, 0, 1, 1)
 
         self.lineEditStatus = QLineEdit(RepoProperties)
         self.lineEditStatus.setObjectName(u"lineEditStatus")
         self.lineEditStatus.setReadOnly(True)
 
-        self.gridLayout.addWidget(self.lineEditStatus, 4, 1, 1, 1)
+        self.gridLayout.addWidget(self.lineEditStatus, 6, 1, 1, 1)
 
         self.label_6 = QLabel(RepoProperties)
         self.label_6.setObjectName(u"label_6")
         self.label_6.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
 
-        self.gridLayout.addWidget(self.label_6, 5, 0, 1, 1)
+        self.gridLayout.addWidget(self.label_6, 7, 0, 1, 1)
 
         self.lineEditRemoteBranch = QLineEdit(RepoProperties)
         self.lineEditRemoteBranch.setObjectName(u"lineEditRemoteBranch")
         self.lineEditRemoteBranch.setReadOnly(True)
 
-        self.gridLayout.addWidget(self.lineEditRemoteBranch, 5, 1, 1, 1)
+        self.gridLayout.addWidget(self.lineEditRemoteBranch, 7, 1, 1, 1)
 
         self.label_9 = QLabel(RepoProperties)
         self.label_9.setObjectName(u"label_9")
         self.label_9.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
 
-        self.gridLayout.addWidget(self.label_9, 6, 0, 1, 1)
+        self.gridLayout.addWidget(self.label_9, 8, 0, 1, 1)
 
         self.lineEditRemoteSynchro = QLineEdit(RepoProperties)
         self.lineEditRemoteSynchro.setObjectName(u"lineEditRemoteSynchro")
         self.lineEditRemoteSynchro.setReadOnly(True)
 
-        self.gridLayout.addWidget(self.lineEditRemoteSynchro, 6, 1, 1, 1)
+        self.gridLayout.addWidget(self.lineEditRemoteSynchro, 8, 1, 1, 1)
 
         self.label_10 = QLabel(RepoProperties)
         self.label_10.setObjectName(u"label_10")
 
-        self.gridLayout.addWidget(self.label_10, 7, 0, 1, 1)
+        self.gridLayout.addWidget(self.label_10, 9, 0, 1, 1)
 
         self.lineEditTags = QLineEdit(RepoProperties)
         self.lineEditTags.setObjectName(u"lineEditTags")
 
-        self.gridLayout.addWidget(self.lineEditTags, 7, 1, 1, 1)
+        self.gridLayout.addWidget(self.lineEditTags, 9, 1, 1, 1)
 
         self.label_8 = QLabel(RepoProperties)
         self.label_8.setObjectName(u"label_8")
@@ -144,7 +168,7 @@ class Ui_RepoProperties(object):
         self.label_8.setSizePolicy(sizePolicy1)
         self.label_8.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
 
-        self.gridLayout.addWidget(self.label_8, 8, 0, 1, 1)
+        self.gridLayout.addWidget(self.label_8, 10, 0, 1, 1)
 
         self.textEditLastCommit = QTextEdit(RepoProperties)
         self.textEditLastCommit.setObjectName(u"textEditLastCommit")
@@ -156,14 +180,14 @@ class Ui_RepoProperties(object):
         self.textEditLastCommit.setReadOnly(True)
         self.textEditLastCommit.setAcceptRichText(False)
 
-        self.gridLayout.addWidget(self.textEditLastCommit, 8, 1, 1, 1)
+        self.gridLayout.addWidget(self.textEditLastCommit, 10, 1, 1, 1)
 
         self.label_13 = QLabel(RepoProperties)
         self.label_13.setObjectName(u"label_13")
         sizePolicy1.setHeightForWidth(self.label_13.sizePolicy().hasHeightForWidth())
         self.label_13.setSizePolicy(sizePolicy1)
 
-        self.gridLayout.addWidget(self.label_13, 9, 0, 1, 1)
+        self.gridLayout.addWidget(self.label_13, 11, 0, 1, 1)
 
         self.textEditDiffSummary = QTextEdit(RepoProperties)
         self.textEditDiffSummary.setObjectName(u"textEditDiffSummary")
@@ -171,7 +195,7 @@ class Ui_RepoProperties(object):
         self.textEditDiffSummary.setSizePolicy(sizePolicy2)
         self.textEditDiffSummary.setReadOnly(True)
 
-        self.gridLayout.addWidget(self.textEditDiffSummary, 9, 1, 1, 1)
+        self.gridLayout.addWidget(self.textEditDiffSummary, 11, 1, 1, 1)
 
         self.buttonBox = QDialogButtonBox(RepoProperties)
         self.buttonBox.setObjectName(u"buttonBox")
@@ -179,7 +203,7 @@ class Ui_RepoProperties(object):
         self.buttonBox.setStandardButtons(QDialogButtonBox.StandardButton.Ok)
         self.buttonBox.setCenterButtons(False)
 
-        self.gridLayout.addWidget(self.buttonBox, 10, 1, 1, 1)
+        self.gridLayout.addWidget(self.buttonBox, 12, 1, 1, 1)
 
 
         self.retranslateUi(RepoProperties)
@@ -203,6 +227,8 @@ class Ui_RepoProperties(object):
 #endif // QT_CONFIG(tooltip)
         self.buttonCopyUrl.setText("")
         self.label_5.setText(QCoreApplication.translate("RepoProperties", u"Head :", None))
+        self.label_11.setText(QCoreApplication.translate("RepoProperties", u"Diff reference branch :", None))
+        self.label_12.setText(QCoreApplication.translate("RepoProperties", u"Delta vs reference branch :", None))
         self.label_7.setText(QCoreApplication.translate("RepoProperties", u"Status :", None))
         self.label_6.setText(QCoreApplication.translate("RepoProperties", u"Remote Branch :", None))
         self.label_9.setText(QCoreApplication.translate("RepoProperties", u"Remote Synchro :", None))
